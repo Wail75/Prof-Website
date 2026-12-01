@@ -217,7 +217,7 @@ sub add_new_item_to_quiz {
   my %hres      = $c->prof->create_item($c->session('id'), $question, $answer);
 
   if (!$hres{status}) {
-    $c->flash(error => 'Item creation failed.')->redirect_to('author_index');
+    return $c->flash(error => 'Item creation failed.')->redirect_to('author_index');
   }
   my $item_id = $hres{item_id};
 
