@@ -10,12 +10,14 @@ sub log_context {
 sub index {
   my $c = shift;
 
-  my $log = $c->log_context("index");
+  my $user_id = $c->session('id') || '';
+  my $log     = $c->log_context("index");
   $log->info("start.");
 
-  my %hres  = $c->prof->get_quizzes_infos(user_id => $c->session('id'));
+  my %hres = $c->prof->get_quizzes_infos($user_id, user_id => $user_id);
+  $log->error("failed get_quizzes_infos: '$hres{msg}'") unless $hres{status};
   my $quizs = $hres{status} ? $hres{quizzes} : [];
-  $log->debug("found " . @$quizs . " quizzes for user id " . $c->session('id'));
+  $log->debug("found " . @$quizs . " quizzes for user id " . $user_id);
   my $quizs_to_items = {};
   foreach my $quiz (@$quizs) {
 
@@ -24,7 +26,7 @@ sub index {
       $c->session(selected_quiz     => $quiz->{id});
       $c->session(created_quiz_name => undef);
     }
-    %hres = $c->prof->get_items($c->session('id'), quiz => $quiz->{name});
+    %hres = $c->prof->get_items($user_id, quiz => $quiz->{name});
     if (!$hres{status} || !$hres{items}) {
       $quizs_to_items->{$quiz->{name}} = [];
     }
@@ -33,10 +35,10 @@ sub index {
     }
   }
 
-  %hres = $c->prof->get_items($c->session('id'));
+  %hres = $c->prof->get_items($user_id);
   my $items = $hres{status} ? $hres{items} : [];
 
-  $c->stash(user_id => $c->session('id'));
+  $c->stash(user_id => $user_id);
 
   $log->info('done.');
   $c->render(quizs => $quizs, quizs_to_items => $quizs_to_items, items => $items);
@@ -134,11 +136,16 @@ sub delete_item {
   my $item_id = $c->param('item_to_delete') || '';
   my %hres    = $c->prof->delete_item($c->session('id'), $item_id);
 
+  my $log = $c->log_context("delete_item '$item_id'");
+  $log->info("start.");
+
   if ($hres{status}) {
     $c->flash(message => 'Item deleted.');
+    $log->info("done.");
   }
   else {
     $c->flash(error => 'Item deletion failed.');
+    $log->warn("failed: '$hres{msg}'.");
   }
   $c->redirect_to('author_index');
 }

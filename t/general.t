@@ -25,6 +25,9 @@ $t->ua->max_redirects($MAX_REDIRECTS);
 
 ### Map of the site for testing
 
+# site index page
+my $index_page = '/';
+
 # a page containing a form to register
 my $register_form = '/';
 
@@ -52,6 +55,9 @@ my $author_page = '/author';
 # Add a new quiz
 my $add_quiz_page = "$author_page/add-quiz";
 
+# Update a quiz
+my $update_quiz_page = "$author_page/update-quiz";
+
 # Rename a quiz
 my $update_quiz_name_page = "$author_page/update-quiz-name";
 
@@ -78,9 +84,24 @@ my ($question4, $answer4) = ('1 - 1',                             '0');
 my ($question5, $answer5) = ('1 + 1',                             '2');
 
 # to be found in web page
-my ($quiz1_id, $quiz2_id, $quiz3_id, $quiz4_id);
-my $quiz2_link;
-my ($item1_id, $item2_id, $item3_id, $item4_id);
+my ($quiz1_id,   $quiz2_id, $quiz3_id, $quiz4_id);
+my ($quiz1_link, $quiz2_link);
+my ($item1_id,   $item2_id, $item3_id, $item4_id);
+
+# check which page URL we are on
+my $location_like = sub {
+  my ($t, $value, $desc) = @_;
+  $desc ||= "Location: $value";
+  local $Test::Builder::Level = $Test::Builder::Level + 1;
+  return $t->success(like($t->tx->res->headers->location, $value, $desc));
+};
+
+my $previous_location_like = sub {
+  my ($t, $value, $desc) = @_;
+  $desc ||= "Location: $value";
+  local $Test::Builder::Level = $Test::Builder::Level + 1;
+  return $t->success(like($t->tx->previous->res->headers->location, $value, $desc));
+};
 
 # get a CSRF token from a page
 sub csrf {
@@ -100,7 +121,7 @@ subtest 'Create a quiz' => sub {
 
   $t->post_ok($login_page => form => {csrf($login_form), name => $name, pwd => $pwd})
     ->status_is(200)
-    ->text_like('b' => qr/Login successful/);
+    ->text_like('b#notif-ok' => qr/Login successful/);
 
   $t->get_ok($dashboard_page)
     ->status_is(200)
@@ -116,7 +137,10 @@ subtest 'Create a quiz' => sub {
     ->text_like('b#notif-ok' => qr/Quiz created/)
     ->text_is('h4' => $quiz1_name);
 
-  $quiz1_id = $t->tx->res->dom->at('input[name=quiz_id]')->attr('value');
+  $quiz1_id   = $t->tx->res->dom->at('input[name=quiz_id]')->attr('value');
+  $quiz1_link = $t->tx->res->dom->at("p#link_do_quiz_$quiz1_id a")->attr('href');
+  like($quiz1_link => qr!quizs/\w+!, 'got the direct link to the first quiz');
+
 
   $t->post_ok(
     $add_item_page => form => {
@@ -139,7 +163,7 @@ subtest 'Respond to a whole quiz' => sub {
 
   $t->post_ok($login_page => form => {csrf($login_form), name => $name, pwd => $pwd})
     ->status_is(200)
-    ->text_like('b' => qr/Login successful/);
+    ->text_like('b#notif-ok' => qr/Login successful/);
 
   $t->get_ok($dashboard_page)
     ->status_is(200)
@@ -232,7 +256,7 @@ subtest 'Adding a second quiz' => sub {
 
   $t->post_ok($login_page => form => {csrf($login_form), name => $name, pwd => $pwd})
     ->status_is(200)
-    ->text_like('b' => qr/Login successful/);
+    ->text_like('b#notif-ok' => qr/Login successful/);
 
   # add a new quiz with a new item and see it appear in the dashboard
   $t->post_ok($add_quiz_page => form => {csrf($author_page), new_quiz_name => $quiz2_name})
@@ -271,7 +295,7 @@ subtest 'Questions and answers edge cases' => sub {
 
   $t->post_ok($login_page => form => {csrf($login_form), name => $name, pwd => $pwd})
     ->status_is(200)
-    ->text_like('b' => qr/Login successful/);
+    ->text_like('b#notif-ok' => qr/Login successful/);
 
   $t->post_ok(
     $add_item_page => form => {
@@ -348,7 +372,7 @@ subtest 'Questions and answers edge cases' => sub {
 subtest 'Quiz name edge cases' => sub {
   $t->post_ok($login_page => form => {csrf($login_form), name => $name, pwd => $pwd})
     ->status_is(200)
-    ->text_like('b' => qr/Login successful/);
+    ->text_like('b#notif-ok' => qr/Login successful/);
 
   $t->post_ok($add_quiz_page => form => {csrf($author_page), new_quiz_name => $quiz3_name})
     ->status_is(200)
@@ -383,7 +407,7 @@ subtest 'Quiz name edge cases' => sub {
 subtest 'Direct quiz page' => sub {
   $t->post_ok($login_page => form => {csrf($login_form), name => $name, pwd => $pwd})
     ->status_is(200)
-    ->text_like('b' => qr/Login successful/);
+    ->text_like('b#notif-ok' => qr/Login successful/);
 
   $t->get_ok($author_page)->status_is(200)->text_is("p#link_do_quiz_$quiz2_id a" => 'Direct link to this quiz.');
 
@@ -395,20 +419,14 @@ subtest 'Direct quiz page' => sub {
 
 subtest 'Redirection after respond question' => sub {
 
-  my $location_like = sub {
-    my ($t, $value, $desc) = @_;
-    $desc ||= "Location: $value";
-    local $Test::Builder::Level = $Test::Builder::Level + 1;
-    return $t->success(like($t->tx->res->headers->location, $value, $desc));
-  };
-
   $t->post_ok($login_page => form => {csrf($login_form), name => $name, pwd => $pwd})
     ->status_is(200)
-    ->text_like('b' => qr/Login successful/);
+    ->text_like('b#notif-ok' => qr/Login successful/);
 
   # obviously no redirect for these specific tests
   $t->ua->max_redirects(0);
 
+  # check if after responding to a question, you lend on the expected page
   $t->get_ok($respond_page => form =>
       {csrf($dashboard_page), quiz_type => 'whole-quiz', item_id => $item1_id, response => $answer1})
     ->status_is(302)
@@ -422,6 +440,32 @@ subtest 'Redirection after respond question' => sub {
   $t->ua->max_redirects($MAX_REDIRECTS);
 
   $t->get_ok($logout_page)->status_is(200);
+};
+
+subtest 'Doing quizzes as a non-logged-in user' => sub {
+
+  # log in and make a quiz public
+  $t->post_ok($login_page => form => {csrf($login_form), name => $name, pwd => $pwd})
+    ->status_is(200)
+    ->text_like('b#notif-ok' => qr/Login successful/);
+  $t->post_ok($update_quiz_page => form => {csrf($author_page), quiz_id => $quiz2_id, visible => 'public'})
+    ->status_is(200)
+    ->text_like('b#notif-ok' => qr/Quiz updated/);
+  $t->get_ok($logout_page)->status_is(200);
+
+  # now a non-logged-in user
+
+  $t->get_ok($dashboard_page)
+    ->status_is(200)
+    ->text_is('b#notif-error', 'You need to log in first.', 'dashboard page leads to index page')
+    ->$previous_location_like(qr!$index_page!, 'dashboard page leads to index page');
+
+  $t->get_ok($quiz2_link)
+    ->status_is(200)
+    ->text_is('h3#quiz-name' => "Quiz: $quiz2_name", 'quiz name in public quiz page')
+    ->text_like('p#question-asked' => qr/no answer yet/, 'no answer yet for the non-logged-in user')
+    ->text_is('p#question-asked span' => $question3, 'expected question for the non-logged-in user');
+
 };
 
 

@@ -44,7 +44,7 @@ my ($item1_id, $item2_id, $item3_id);    # to be found after creating the quiz
 %hres = $prof->create_quiz($user_id, $quiz_name, $question1, $answer1, $question2, $answer2);
 ok($hres{status}, 'quiz creation');
 
-%hres = $prof->get_quizzes_infos(name => $quiz_name);
+%hres = $prof->get_quizzes_infos($user_id, name => $quiz_name);
 ok($hres{status}, 'got quizzes infos');
 $quiz_id = $hres{quizzes}[0]{id};
 
@@ -72,7 +72,7 @@ my $question3   = 'Été';
 my $answer3     = 'صَيْف';
 %hres = $prof->create_quiz($user_id, $quiz2_name, $question3, $answer3);
 ok($hres{status}, 'Non ASCII quiz creation');
-%hres     = $prof->get_quizzes_infos(name => $quiz2_name);
+%hres     = $prof->get_quizzes_infos($user_id, name => $quiz2_name);
 $quiz2_id = $hres{quizzes}[0]{id};
 
 %hres = $prof->next_question($user_id, $quiz2_id);
