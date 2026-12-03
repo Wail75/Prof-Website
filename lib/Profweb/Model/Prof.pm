@@ -279,8 +279,9 @@ SELECT items.id, items.question, stats_items.average_grade
 FROM items
     JOIN quiz_item_links ON items.id = quiz_item_links.item_id
     JOIN quizs ON quiz_item_links.quiz_id = quizs.id
-    LEFT JOIN results ON items.id = results.item_id
-    LEFT JOIN stats_items ON items.id = stats_items.item_id
+    LEFT JOIN results ON items.id = results.item_id AND results.user_id = \$2
+    -- check the user_id here so that we still have a result when there are no results
+    LEFT JOIN stats_items ON items.id = stats_items.item_id AND stats_items.user_id = \$2
 WHERE quiz_item_links.quiz_id = \$1 AND (quizs.visible = 'public' OR quizs.user_id = \$2)
 GROUP BY items.id, results.item_id, quiz_item_links.rank, stats_items.average_grade
 -- multiply by 10 so that there is distinction even at a low count of results
@@ -326,8 +327,8 @@ SELECT items.id, items.question, quizs.name, stats_items.average_grade
 FROM items
     JOIN quiz_item_links ON items.id = quiz_item_links.item_id
     JOIN quizs ON quiz_item_links.quiz_id = quizs.id
-    LEFT JOIN results ON items.id = results.item_id
-    LEFT JOIN stats_items ON items.id = stats_items.item_id
+    LEFT JOIN results ON items.id = results.item_id AND results.user_id = \$1
+    LEFT JOIN stats_items ON items.id = stats_items.item_id AND stats_items.user_id = \$1
 WHERE quizs.user_id = \$1
 GROUP BY items.id, results.item_id, quiz_item_links.rank, quizs.name, stats_items.average_grade
 -- multiply by 10 so that there is distinction even at a low count of results
@@ -337,7 +338,8 @@ ORDER BY (10 * COUNT(*) + 20 * AVG(results.grade) / ${MAX_GRADE}::REAL * COUNT(*
 LIMIT 1
 EOS
 
-  my @params = ($user_id);
+  # undef because an empty string would cause an error
+  my @params = ($user_id || undef);
   my $res;
   eval { $res = $self->pg->db->query($query, @params); 1 }
     or do { return (status => 0, msg => $self->_db_error_str($@, $query, @params)) };
@@ -408,12 +410,12 @@ EOS
     @params = ($user_id, $item_id, $response, $grade);
     eval { $res = $self->pg->db->query($query, @params); 1 } or do { die $self->_db_error_str($@, $query, @params) };
     $log->warn("Failed to save result for item id '$item_id'.") unless $res->rv > 0;
-  }
-  eval { $res = $self->pg->db->query($refresh_stats_items_query); 1 }
-    or do { die $self->_db_error_str($@, $refresh_stats_items_query) };
-  eval { $res = $self->pg->db->query($refresh_stats_quizs_query); 1 }
-    or do { die $self->_db_error_str($@, $refresh_stats_quizs_query) };
 
+    eval { $res = $self->pg->db->query($refresh_stats_items_query); 1 }
+      or do { die $self->_db_error_str($@, $refresh_stats_items_query) };
+    eval { $res = $self->pg->db->query($refresh_stats_quizs_query); 1 }
+      or do { die $self->_db_error_str($@, $refresh_stats_quizs_query) };
+  }
   return (status => 1, grade => $grade);
 }
 
@@ -476,13 +478,15 @@ sub get_quizzes {
 }
 
 # get a list of hashes, one for each quiz, with all fields (e.g. id, name etc)
+# Parameters:
+# - user_id: a UUID, may be undef, for controlling access
 # Arguments are key/values:
 # - user_id => id, see only quizes owned by this user
 # - name => string, see only quizes with this name, use it with user_id
 # - id => id, see only the quiz with this id
 # - visible => 'public'/'private', see all quiz with this visibility
 sub get_quizzes_infos {
-  my ($self, @parameters) = @_;
+  my ($self, $user_id, @parameters) = @_;
   return (status => 0, msg => 'Parameters not key/value pairs') if @parameters % 2;
   my %pars = @parameters;
   foreach my $key (keys %pars) {
@@ -494,19 +498,28 @@ sub get_quizzes_infos {
   if (exists $pars{user_id}) { $pars{'quizs.user_id'} = $pars{user_id}; delete $pars{user_id} }
   if (exists $pars{id})      { $pars{'quizs.id'}      = $pars{id};      delete $pars{id} }
 
-  my $query = <<EOS;
+  my $query = <<'EOS';
 SELECT quizs.id, name, description, instructions, visible, stats_quizs.average_grade
 FROM quizs
-  LEFT JOIN stats_quizs ON quizs.id = stats_quizs.quiz_id
+    -- check the user_id here so that we still have a result when there are no results
+    LEFT JOIN stats_quizs ON quizs.id = stats_quizs.quiz_id AND stats_quizs.user_id = $1
 EOS
-  my @params = ();
+
+  # undef because an empty string would cause an error
+  my @params = ($user_id || undef);
+
+  # NOTE Warning: the value must be the index just after the placehold index in the query
+  my $index = 2;
   if (%pars) {
-    my @conditions = map {"$_ = ?"} keys %pars;
+    my @par_names  = keys %pars;
+    my @conditions = map { "$_ = \$" . $index++ } @par_names;
     $query .= "\nWHERE " . join(' AND ', @conditions);
 
     # show the last created quiz first
     $query .= "\nORDER BY quizs.id DESC";
-    @params = values %pars;
+
+    # undef because an empty string would cause an error
+    push(@params, map { $pars{$_} || undef } @par_names);
   }
   my $res;
   eval { $res = $self->pg->db->query($query, @params); 1 }
@@ -596,6 +609,13 @@ sub delete_quiz {
   elsif ($res->rv < 1) {
     return (status => 0, msg => "No Quiz named '$name' found?");
   }
+
+  # refresh stats on results
+  eval { $res = $self->pg->db->query($refresh_stats_items_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_items_query) };
+  eval { $res = $self->pg->db->query($refresh_stats_quizs_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_quizs_query) };
+
   return (status => 1, msg => "Quiz '$name' deleted.");
 }
 
@@ -753,8 +773,8 @@ sub edit_item_answer {
 sub delete_item {
   my ($self, $user_id, $item_id) = @_;
 
-  my $query  = 'DELETE FROM items WHERE user_id = $1 AND items.id = $2';
-  my @params = ($user_id, $item_id);
+  my $query  = 'DELETE FROM items WHERE items.id = $1';
+  my @params = ($item_id);
   my $res;
   eval { $res = $self->pg->db->query($query, @params); 1 } or do { die $self->_db_error_str($@, $query, @params) };
 
@@ -764,6 +784,13 @@ sub delete_item {
   elsif ($res->rv < 1) {
     return (status => 0, msg => "No item id '$item_id' found?");
   }
+
+  # refresh stats on results because you might have removed an item CASCADE results
+  eval { $res = $self->pg->db->query($refresh_stats_items_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_items_query) };
+  eval { $res = $self->pg->db->query($refresh_stats_quizs_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_quizs_query) };
+
   return (status => 1, msg => "Item id '$item_id' deleted.");
 }
 
@@ -908,6 +935,12 @@ sub delete_item_results {
     return (status => 0, msg => "Failed to delete results for item id '$item_id'.");
   }
 
+  # refresh stats on results
+  eval { $res = $self->pg->db->query($refresh_stats_items_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_items_query) };
+  eval { $res = $self->pg->db->query($refresh_stats_quizs_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_quizs_query) };
+
   return (status => 1, msg => "Results deleted for item id '$item_id'.");
 }
 
@@ -927,8 +960,15 @@ sub delete_all_results {
   eval { $res = $self->pg->db->query($query, @params); 1 } or do { die $self->_db_error_str($@, $query, @params) };
 
   return (status => 0, msg => "Not sure if all results were deleted.") if $res->rv == -1;
+  my $deletions_cnt = $res->rv;
 
-  return (status => 1, deletions_cnt => ($res->rv > 0 ? $res->rv : 0));
+  # refresh stats on results
+  eval { $res = $self->pg->db->query($refresh_stats_items_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_items_query) };
+  eval { $res = $self->pg->db->query($refresh_stats_quizs_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_quizs_query) };
+
+  return (status => 1, deletions_cnt => ($deletions_cnt > 0 ? $deletions_cnt : 0));
 }
 
 # private subroutine, delete all results created at or before the parameter date and any result
@@ -951,8 +991,15 @@ EOS
   my @params = ($keep_cnt, $keep_days);
   my $res;
   eval { $res = $self->pg->db->query($query, @params); 1 } or do { die $self->_db_error_str($@, $query, @params) };
+  my $deletions_cnt = $res->rv;
 
-  return $res->rv;
+  # refresh stats on results
+  eval { $res = $self->pg->db->query($refresh_stats_items_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_items_query) };
+  eval { $res = $self->pg->db->query($refresh_stats_quizs_query); 1 }
+    or do { die $self->_db_error_str($@, $refresh_stats_quizs_query) };
+
+  return $deletions_cnt;
 }
 
 my $RESULTS_KEEP_CNT = 5;
@@ -1037,7 +1084,7 @@ sub session_next_question {
 SELECT items.id, items.question, stats_items.average_grade
 FROM items
   JOIN sessions ON sessions.next_item_id = items.id
-  LEFT JOIN stats_items ON items.id = stats_items.item_id
+  LEFT JOIN stats_items ON items.id = stats_items.item_id AND stats_items.user_id = $1
 WHERE sessions.user_id = $1 AND sessions.id = $2
 EOS
   my @params = ($user_id, $session_id);
@@ -1118,12 +1165,14 @@ EOS
   @params = ($user_id, $session_id, $grade, $next_item_id);
   eval { $res = $self->pg->db->query($query, @params); 1 } or do { die $self->_db_error_str($@, $query, @params) };
   $log->warn("Failed to update the session id '$session_id' after response.") unless $res->rv > 0;
+
   if ($res->rv == -1) {
     return (status => 0, msg => "Not sure if response registered in session id '$session_id'.");
   }
   elsif ($res->rv == 0) {
     return (status => 0, msg => "Response not registered in session id '$session_id'.");
   }
+
   eval { $res = $self->pg->db->query($refresh_stats_items_query); 1 }
     or do { die $self->_db_error_str($@, $refresh_stats_items_query) };
   eval { $res = $self->pg->db->query($refresh_stats_quizs_query); 1 }

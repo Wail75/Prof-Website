@@ -47,7 +47,7 @@ my $answer2   = '11';
 %hres = $prof->create_quiz($user_id, $quiz_name, $question1, $answer1, $question2, $answer2);
 ok($hres{status}, 'first quiz created');
 
-%hres = $prof->get_quizzes_infos();
+%hres = $prof->get_quizzes_infos($user_id);
 ok($hres{status}, 'got quizzes infos');
 is($hres{quizzes}[0]{name}, $quiz_name, 'get_quizzes_infos correct quiz name');
 $quiz_id = $hres{quizzes}[0]{id};
@@ -62,14 +62,14 @@ my $first_item_id = $item_id;         # save it for later
 $item_id = $hres{item_id};
 my $second_item_id = $item_id;        # save it for later
 
-%hres = $prof->get_quizzes_infos(user_id => $user_id);
+%hres = $prof->get_quizzes_infos($user_id, user_id => $user_id);
 ok($hres{status}, 'got quizzes infos by user_id');
 is($hres{quizzes}[0]{id}, $quiz_id, 'get_quizzes_infos by user_id correct quiz id');
 
 %hres = $prof->update_quiz($user_id, $quiz_id, name => $quiz_name_bis);
 ok($hres{status}, 'update_quiz updated name ok');
 
-%hres = $prof->get_quizzes_infos(user_id => $user_id);
+%hres = $prof->get_quizzes_infos($user_id, user_id => $user_id);
 ok($hres{status}, 'got quizzes infos after name changed');
 is($hres{quizzes}[0]{name}, $quiz_name_bis, 'get_quizzes_infos after name changed name correct');
 
@@ -82,7 +82,7 @@ is($hres{quizzes}[0]{name}, $quiz_name_bis, 'get_quizzes_infos after name change
 );
 ok($hres{status}, 'update_quiz updated all ok');
 
-%hres = $prof->get_quizzes_infos(user_id => $user_id);
+%hres = $prof->get_quizzes_infos($user_id, user_id => $user_id);
 ok($hres{status}, 'got quizzes infos after all changed');
 is($hres{quizzes}[0]{name},         $quiz_name,    'get_quizzes_infos name correct');
 is($hres{quizzes}[0]{description},  $description,  'get_quizzes_infos description correct');

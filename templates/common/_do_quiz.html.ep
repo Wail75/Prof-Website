@@ -7,7 +7,7 @@
 <h3 id="quiz-name"><%=l('Quiz: ') . $selected_quiz_name%></h3>
 
 % if ($selected_quiz_average_grade) {
-  <p><%=l('Your average score for this quiz:')%> <%=$selected_quiz_average_grade%>%.</p>
+  <p id='quiz-score'><%=l('Your average score for this quiz:')%> <%=$selected_quiz_average_grade%>%.</p>
 % }
 
     % my $return_whole_quiz = $last_response_quiz_type && $last_response_quiz_type eq 'whole-quiz';

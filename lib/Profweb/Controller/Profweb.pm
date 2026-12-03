@@ -27,7 +27,8 @@ sub dashboard {
   my $log     = $c->log_context("dashboard '$user_id'");
   $log->info("start.");
 
-  my %hres  = $c->prof->get_quizzes_infos(user_id => $user_id);
+  my %hres = $c->prof->get_quizzes_infos($user_id, user_id => $user_id);
+  $log->error("failed get_quizzes_infos: '$hres{msg}'") unless $hres{status};
   my $quizs = $hres{status} ? $hres{quizzes} : [];
   $log->debug("found " . @$quizs . " quizzes for user id '$user_id'");
 
@@ -101,8 +102,11 @@ sub do_quizs {
   my $author  = $c->stash('author');
   my $quiz_id = $c->stash('quiz');
 
-  my %hres = $c->prof->get_quizzes_infos(id => $quiz_id);
-  return $c->flash(error => 'Quiz not found.')->redirect_to('do_quizs') unless $hres{status};
+  my %hres = $c->prof->get_quizzes_infos($user_id, id => $quiz_id);
+  if (!$hres{status}) {
+    $log->error("failed get_quizzes_infos: '$hres{msg}'");
+    return $c->flash(error => 'Quiz not found.')->redirect_to('do_quizs');
+  }
 
   my $quizs = $hres{status} ? $hres{quizzes} : [];
   $log->debug("found " . @$quizs . " quizzes for quiz id '$quiz_id'");
